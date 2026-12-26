@@ -1,0 +1,621 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\titleformat{\section}{\raggedright\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\raggedright\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.4ex plus .5ex minus .2ex}{0.8ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{1.2ex plus .4ex minus .2ex}{0.5ex plus .2ex}
+
+% --- Sem pacote de hifenização em português: evitar quebras erradas ----------
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=3em
+
+% --- Nomes em português --------------------------------------------------------
+\renewcommand{\figurename}{Figura}
+\renewcommand{\tablename}{Tabela}
+\renewcommand{\contentsname}{Sumário}
+\renewcommand{\refname}{Referências}
+\renewcommand{\abstractname}{Resumo}
+\SetAlgorithmName{Algoritmo}{algoritmo}{Lista de algoritmos}
+\SetKwInput{KwIn}{Entrada}
+\SetKwInput{KwOut}{Saída}
+\SetKw{KwRet}{retorna}
+\SetKwFor{For}{para}{faça}{fim}
+\SetKwFor{While}{enquanto}{faça}{fim}
+\SetKwIF{If}{ElseIf}{Else}{se}{então}{senão se}{senão}{fim}
+
+% --- Cores --------------------------------------------------------------------
+\definecolor{tinta}{HTML}{0E1E25}
+\definecolor{azul}{HTML}{2E7DB8}
+\definecolor{laranja}{HTML}{C9731F}
+\definecolor{cinza}{HTML}{7A8A90}
+\definecolor{claro}{HTML}{EEF2F4}
+\definecolor{claroL}{HTML}{FBEBDA}
+
+
+% --- Ambientes teóricos --------------------------------------------------------
+\theoremstyle{definition}
+\newtheorem{definicao}{Definição}[section]
+\theoremstyle{plain}
+\newtheorem{proposicao}[definicao]{Proposição}
+\newtheorem{lema}[definicao]{Lema}
+\newtheorem{corolario}[definicao]{Corolário}
+\theoremstyle{remark}
+\newtheorem{observacao}[definicao]{Observação}
+\renewcommand{\proofname}{Demonstração}
+\newcommand{\Sp}{\mathrm{Sp}}
+\newcommand{\rk}{\mathrm{rk}}
+\newcommand{\ind}{\mathbf{1}}
+\numberwithin{equation}{section}
+
+\title{\textbf{Detalhamento teórico da programação genética\\para a composição de uma medida de diversidade}}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Este documento reúne o detalhamento teórico da proposta de composição de uma medida de diversidade textual por programação genética. Ele complementa o texto principal do projeto e está dividido em partes independentes: (1) a representação formal de um indivíduo; (2) a avaliação da árvore e o seu percurso; (3) a função de \emph{fitness} e as suas propriedades; (4) os operadores genéticos e a sua dinâmica; (5) a análise de custo computacional; (6) o tamanho da árvore e do espaço de busca; e (7) a relação com a teoria de tempo de execução de algoritmos evolutivos. A notação é a mesma do texto principal. Os valores numéricos citados se referem aos parâmetros do protótipo ($d = 7$, $R = 3$, $N = 80$, $G = 80$, $E = 4$, $k = 3$).
+\end{abstract}
+
+\tableofcontents
+
+%==============================================================================
+\clearpage
+\section{Representação formal de um indivíduo}
+\label{sec:representacao}
+%==============================================================================
+
+\subsection{Dados}
+
+Sejam $M$ conjuntos de textos de referência, indexados por $c \in \{1, \dots, M\}$, e $d$ métricas candidatas, indexadas por $j \in \{1, \dots, d\}$. Os dados de entrada são:
+\begin{itemize}[nosep]
+  \item a matriz de métricas $X = (x_{c,j}) \in [0,1]^{M \times d}$, em que cada coluna é normalizada para o intervalo $[0,1]$ antes da evolução;
+  \item o vetor de referências $\mathbf{y} = (y_1, \dots, y_M)$, com a diversidade de referência de cada conjunto;
+  \item o vetor de tamanhos $\mathbf{t} = (t_1, \dots, t_M)$, com o tamanho médio dos textos de cada conjunto.
+\end{itemize}
+A normalização considerada é a de mínimo e máximo, $x_{c,j} = (\hat x_{c,j} - \min_{c'} \hat x_{c',j}) / (\max_{c'} \hat x_{c',j} - \min_{c'} \hat x_{c',j})$, em que $\hat x_{c,j}$ é o valor original.
+
+\subsection{Cromossomo}
+
+\begin{definicao}[Regra condicional]
+Uma regra é uma quíntupla
+\begin{equation}
+  \rho = (g, \diamond, \theta, a, v) \in \mathcal{G} \times \{<, >\} \times [0,1] \times \{1, \dots, d\} \times [0,1],
+\end{equation}
+em que $\mathcal{G} = \{1, \dots, d\} \cup \{P\}$ é o conjunto de gatilhos possíveis (uma métrica ou o resultado parcial, indicado por $P$), $\diamond$ é o sentido da comparação, $\theta$ é o limiar, $a$ é a métrica-alvo e $v$ é o peso da regra.
+\end{definicao}
+
+\begin{definicao}[Cromossomo]
+Um indivíduo é um cromossomo $\mathbf{z} = (\mathbf{b}, \mathbf{w}, \mathcal{R})$, em que $\mathbf{b} \in \{0,1\}^d$ é o vetor de bits de inclusão, $\mathbf{w} \in [0,1]^d$ é o vetor de pesos e $\mathcal{R} = (\rho_1, \dots, \rho_L)$ é uma lista de $L \le R$ regras. O conjunto das métricas incluídas é $J(\mathbf{z}) = \{\, j : b_j = 1 \,\}$. O espaço de busca é
+\begin{equation}
+  \mathcal{Z} = \{0,1\}^d \times [0,1]^d \times \bigcup_{L=0}^{R} \Big(\mathcal{G} \times \{<,>\} \times [0,1] \times \{1,\dots,d\} \times [0,1]\Big)^{L}.
+\end{equation}
+\end{definicao}
+
+\begin{observacao}[Genes latentes]
+O peso $w_j$ é armazenado mesmo quando $b_j = 0$. Ele não afeta a resposta, mas é herdado e mutado normalmente. Quando o bit volta a ser ligado, a métrica reaparece com o peso que tinha. Esse mecanismo é análogo aos genes recessivos e permite que uma métrica excluída seja reintroduzida sem perder o ajuste já obtido.
+\end{observacao}
+
+\begin{observacao}[Indivíduos válidos]
+O protótipo exige $|J| \ge 1$: um indivíduo sem métricas na soma de base recebe a \emph{fitness} mínima (Seção~\ref{sec:fitness}). As regras são, portanto, sempre complementos de uma soma de base não vazia.
+\end{observacao}
+
+\subsection{Árvore associada}
+
+\begin{definicao}[Árvore de um indivíduo]
+A árvore $T(\mathbf{z})$ tem os seguintes nós:
+\begin{enumerate}[nosep]
+  \item a raiz $+_r$, cujos filhos são $+_p$ e $\textsc{se}_1, \dots, \textsc{se}_L$;
+  \item o nó do parcial $+_p$, com um filho $\times_j$ para cada $j \in J$; cada $\times_j$ tem as folhas $w_j$ e $x_j$;
+  \item para cada regra $\ell$, o nó $\textsc{se}_\ell$, com três filhos: a comparação $\diamond_\ell$, com as folhas $g_\ell$ e $\theta_\ell$; o ramo \emph{sim} $\times_\ell$, com as folhas $v_\ell$ e $x_{a_\ell}$; e o ramo \emph{não}, uma folha de valor $0$.
+\end{enumerate}
+Quando $g_\ell = P$, a folha do gatilho é uma referência ao nó $+_p$, e não uma cópia da subárvore do parcial. Com essa convenção, $T(\mathbf{z})$ é, formalmente, um grafo acíclico dirigido com o nó $+_p$ compartilhado.
+\end{definicao}
+
+A representação segue a programação genética baseada em árvores \cite{koza1992,poli2008}, mas com um molde fixo: a forma da árvore é determinada pelo cromossomo de tamanho limitado, e não evolui livremente.
+
+%==============================================================================
+\clearpage
+\section{Avaliação da árvore e percurso}
+\label{sec:avaliacao}
+%==============================================================================
+
+\subsection{Semântica dos nós}
+
+\begin{definicao}[Valor de um nó]
+Para um conjunto $c$, o valor $\nu_c(n)$ de cada nó $n$ é definido recursivamente:
+\begin{equation}
+\nu_c(n) =
+\begin{cases}
+  w_j,\; v_\ell,\; \theta_\ell \text{ ou } 0 & \text{se } n \text{ é uma folha constante},\\
+  x_{c,j} & \text{se } n \text{ é a folha da métrica } j,\\
+  \tilde p_c & \text{se } n \text{ é a folha de gatilho } P,\\
+  \nu_c(u)\,\nu_c(u') & \text{se } n = \times(u, u'),\\
+  \sum_i \nu_c(u_i) & \text{se } n = +(u_1, \dots, u_k),\\
+  \ind\!\left[\nu_c(u) \diamond \nu_c(t)\right] & \text{se } n = \diamond(u, t),\\
+  \nu_c(s) \text{ se } \nu_c(q) = 1;\;\; \nu_c(o) \text{ caso contrário} & \text{se } n = \textsc{se}(q, s, o),
+\end{cases}
+\label{eq:nu}
+\end{equation}
+em que $\ind[\cdot]$ vale 1 se a condição é verdadeira e 0 caso contrário.
+\end{definicao}
+
+\begin{definicao}[Parcial e parcial normalizado]
+O parcial é $p_c = \nu_c(+_p) = \sum_{j \in J} w_j\, x_{c,j}$. Como os limiares estão em $[0,1]$, o gatilho $P$ usa o parcial normalizado entre os $M$ conjuntos:
+\begin{equation}
+  \tilde p_c =
+  \begin{cases}
+    \dfrac{p_c - \min_{c'} p_{c'}}{\max_{c'} p_{c'} - \min_{c'} p_{c'}} & \text{se } \max_{c'} p_{c'} > \min_{c'} p_{c'},\\[8pt]
+    0 & \text{caso contrário.}
+  \end{cases}
+  \label{eq:pnorm}
+\end{equation}
+\end{definicao}
+
+\begin{proposicao}[Forma fechada da resposta]
+\label{prop:resposta}
+A resposta do indivíduo $\mathbf{z}$ no conjunto $c$ é
+\begin{equation}
+  r_c(\mathbf{z}) = \nu_c(+_r) = \sum_{j \in J} w_j\, x_{c,j} + \sum_{\ell=1}^{L} \ind\!\left[\gamma_\ell(c) \diamond_\ell \theta_\ell\right] v_\ell\, x_{c,a_\ell},
+  \qquad
+  \gamma_\ell(c) =
+  \begin{cases}
+    \tilde p_c & \text{se } g_\ell = P,\\
+    x_{c,g_\ell} & \text{caso contrário.}
+  \end{cases}
+  \label{eq:resposta}
+\end{equation}
+\end{proposicao}
+
+\begin{proof}
+Pela Eq.~\eqref{eq:nu}, $\nu_c(+_r) = \nu_c(+_p) + \sum_\ell \nu_c(\textsc{se}_\ell)$ e $\nu_c(+_p) = \sum_{j \in J} \nu_c(\times_j) = \sum_{j \in J} w_j x_{c,j}$. Para cada regra, $\nu_c(\diamond_\ell) = \ind[\gamma_\ell(c) \diamond_\ell \theta_\ell]$; se esse valor é 1, $\nu_c(\textsc{se}_\ell) = \nu_c(\times_\ell) = v_\ell\, x_{c,a_\ell}$, e, se é 0, $\nu_c(\textsc{se}_\ell) = 0$. Nos dois casos, $\nu_c(\textsc{se}_\ell) = \ind[\gamma_\ell(c) \diamond_\ell \theta_\ell]\, v_\ell\, x_{c,a_\ell}$.
+\end{proof}
+
+\subsection{Caminho percorrido}
+
+\begin{definicao}[Caminho]
+Como o nó \textsc{se} avalia apenas o ramo escolhido, o conjunto de nós visitados no conjunto $c$ é
+\begin{equation}
+  \pi_c(\mathbf{z}) = \{+_r, +_p\} \cup \bigcup_{j \in J} \{\times_j, w_j, x_j\} \cup \bigcup_{\ell=1}^{L} \Big( \{\textsc{se}_\ell, \diamond_\ell, g_\ell, \theta_\ell\} \cup B_\ell(c) \Big),
+  \label{eq:caminho}
+\end{equation}
+em que $B_\ell(c) = \{\times_\ell, v_\ell, x_{a_\ell}\}$ se $\gamma_\ell(c) \diamond_\ell \theta_\ell$ e $B_\ell(c) = \{0\}$ caso contrário.
+\end{definicao}
+
+\begin{corolario}
+\label{cor:caminho}
+$|\pi_c(\mathbf{z})| = 2 + 3|J| + 4L + 3A_c + (L - A_c)$, em que $A_c$ é o número de regras ativadas no conjunto $c$. Em particular, $2 + 3|J| + 5L \le |\pi_c| \le 2 + 3|J| + 7L$.
+\end{corolario}
+
+\subsection{Algoritmo de avaliação}
+
+O Algoritmo~\ref{alg:percurso} calcula as respostas nos $M$ conjuntos. São necessárias duas passadas, porque $\tilde p_c$ depende do parcial de todos os conjuntos.
+
+\begin{algorithm}[H]
+\caption{Avaliação de um indivíduo nos $M$ conjuntos}
+\label{alg:percurso}
+\KwIn{cromossomo $\mathbf{z} = (\mathbf{b}, \mathbf{w}, \mathcal{R})$; matriz $X$}
+\KwOut{respostas $r_1, \dots, r_M$}
+$J \leftarrow \{\, j : b_j = 1 \,\}$\;
+\For{$c = 1, \dots, M$}{
+  $p_c \leftarrow \sum_{j \in J} w_j\, x_{c,j}$\tcp*[r]{primeira passada}
+}
+calcula $\tilde p$ pela Eq.~\eqref{eq:pnorm}\;
+\For{$c = 1, \dots, M$}{
+  $r_c \leftarrow p_c$\;
+  \For{$\ell = 1, \dots, L$}{
+    $\gamma \leftarrow \tilde p_c$ se $g_\ell = P$, senão $x_{c,g_\ell}$\;
+    \lIf{$\gamma \diamond_\ell \theta_\ell$}{$r_c \leftarrow r_c + v_\ell\, x_{c,a_\ell}$}
+  }
+}
+\KwRet{$r_1, \dots, r_M$}
+\end{algorithm}
+
+\begin{observacao}[Forma vetorial]
+A primeira passada equivale ao produto matriz-vetor $\mathbf{p} = X (\mathbf{b} \odot \mathbf{w})$, em que $\odot$ é o produto elemento a elemento. Cada regra da segunda passada equivale a $\mathbf{r} \leftarrow \mathbf{r} + v_\ell\, (\boldsymbol{\gamma}_\ell \diamond_\ell \theta_\ell) \odot X_{\cdot, a_\ell}$. É assim que o protótipo implementa a avaliação.
+\end{observacao}
+
+%==============================================================================
+\clearpage
+\section{Função de \emph{fitness}}
+\label{sec:fitness}
+%==============================================================================
+
+\subsection{Correlação de Spearman}
+
+\begin{definicao}[Postos e correlação de Spearman]
+Para um vetor $\mathbf{u} \in \mathbb{R}^M$, o posto $\rk(u_c)$ é a posição de $u_c$ na ordenação crescente de $\mathbf{u}$; valores empatados recebem a média das posições que ocupariam. A correlação de Spearman \cite{spearman1904} entre $\mathbf{u}$ e $\mathbf{y}$ é a correlação de Pearson entre os seus postos:
+\begin{equation}
+  \Sp(\mathbf{u}, \mathbf{y}) = \frac{\sum_c (\rk(u_c) - \bar{\rk}_u)(\rk(y_c) - \bar{\rk}_y)}{\sqrt{\sum_c (\rk(u_c) - \bar{\rk}_u)^2}\,\sqrt{\sum_c (\rk(y_c) - \bar{\rk}_y)^2}}.
+  \label{eq:spearman}
+\end{equation}
+Sem empates, a Eq.~\eqref{eq:spearman} se reduz a $\Sp(\mathbf{u}, \mathbf{y}) = 1 - \dfrac{6 \sum_c \delta_c^2}{M (M^2 - 1)}$, com $\delta_c = \rk(u_c) - \rk(y_c)$.
+\end{definicao}
+
+\subsection{Definição da \emph{fitness}}
+
+\begin{definicao}[\emph{Fitness}]
+Seja $\mathbf{r}(\mathbf{z}) = (r_1(\mathbf{z}), \dots, r_M(\mathbf{z}))$. A \emph{fitness} do indivíduo $\mathbf{z}$ é
+\begin{equation}
+  f(\mathbf{z}) =
+  \begin{cases}
+    \Sp(\mathbf{r}, \mathbf{y}) - \lambda_t\, |\Sp(\mathbf{r}, \mathbf{t})| - \lambda_b\, |J| - \lambda_r\, L & \text{se } |J| \ge 1 \text{ e } \mathbf{r} \text{ não é constante},\\
+    -1 & \text{caso contrário.}
+  \end{cases}
+  \label{eq:fitness}
+\end{equation}
+\end{definicao}
+
+O primeiro termo mede a validade da medida: a concordância entre a ordenação produzida por ela e a ordenação de referência. O segundo penaliza a dependência do tamanho dos textos, um fator de confusão conhecido na medição de diversidade \cite{shaib2025}. Os dois últimos impõem uma pressão de parcimônia \cite{zhang1995,poli2008}: uma métrica ou uma regra só se mantém se aumentar a validade em pelo menos $\lambda_b$ ou $\lambda_r$, respectivamente.
+
+\begin{proposicao}[Limites da \emph{fitness}]
+Para todo indivíduo válido, $-1 - \lambda_t - \lambda_b d - \lambda_r R \le f(\mathbf{z}) \le 1 - \lambda_b$. Com os parâmetros do protótipo, $f \in [-1{,}615;\; 0{,}99]$.
+\end{proposicao}
+
+\begin{proof}
+Segue de $\Sp \in [-1, 1]$, $|\Sp(\mathbf{r}, \mathbf{t})| \in [0,1]$, $1 \le |J| \le d$ e $0 \le L \le R$. O máximo exige $\Sp(\mathbf{r}, \mathbf{y}) = 1$, $\Sp(\mathbf{r}, \mathbf{t}) = 0$, $|J| = 1$ e $L = 0$.
+\end{proof}
+
+\subsection{Propriedades}
+
+\begin{proposicao}[Invariância por transformações monótonas]
+\label{prop:invariancia}
+Se $\phi : \mathbb{R} \to \mathbb{R}$ é estritamente crescente, então $\Sp(\phi(\mathbf{r}), \mathbf{y}) = \Sp(\mathbf{r}, \mathbf{y})$, em que $\phi$ é aplicada a cada componente.
+\end{proposicao}
+
+\begin{proof}
+Uma função estritamente crescente preserva a ordem e os empates, logo preserva os postos. Como a Eq.~\eqref{eq:spearman} depende apenas dos postos, o valor não muda.
+\end{proof}
+
+\begin{corolario}[Invariância por escala dos pesos]
+\label{cor:escala}
+Seja $\alpha > 0$ tal que $\alpha \mathbf{w} \in [0,1]^d$ e $\alpha v_\ell \in [0,1]$ para toda regra. O indivíduo $\mathbf{z}'$ obtido multiplicando todos os pesos ($w_j$ e $v_\ell$) por $\alpha$, sem alterar bits, gatilhos, sentidos, limiares e alvos, tem $f(\mathbf{z}') = f(\mathbf{z})$.
+\end{corolario}
+
+\begin{proof}
+O parcial passa a ser $\alpha p_c$, mas o parcial normalizado da Eq.~\eqref{eq:pnorm} não muda, porque é invariante por escala. Os gatilhos que são métricas também não mudam. Logo, as mesmas regras são ativadas, e $\mathbf{r}(\mathbf{z}') = \alpha\, \mathbf{r}(\mathbf{z})$. Pela Proposição~\ref{prop:invariancia}, com $\phi(u) = \alpha u$, as duas correlações de Spearman não mudam; os termos de penalidade dependem apenas de $|J|$ e $L$.
+\end{proof}
+
+O Corolário~\ref{cor:escala} tem duas consequências. A primeira é de interpretação: os pesos só são identificáveis a menos de um fator de escala, e apenas as razões entre eles têm significado. Para relatar a medida, convém normalizá-los, por exemplo de modo que somem 1. A segunda é sobre a busca: a superfície de \emph{fitness} é constante ao longo de raios que partem da origem no espaço dos pesos, o que reduz em uma a dimensão efetiva dessa parte do espaço de busca.
+
+\begin{corolario}[Indivíduos com uma métrica]
+Se $|J| = 1$ e $L = 0$, a \emph{fitness} não depende do peso: $f(\mathbf{z}) = \Sp(X_{\cdot,j}, \mathbf{y}) - \lambda_t |\Sp(X_{\cdot,j}, \mathbf{t})| - \lambda_b$, em que $j$ é a métrica incluída.
+\end{corolario}
+
+\begin{observacao}[Não diferenciabilidade]
+Como função dos pesos, $\Sp(\mathbf{r}(\mathbf{z}), \mathbf{y})$ é constante por partes: só muda quando dois conjuntos trocam de posição na ordenação de $\mathbf{r}$. O gradiente é nulo em quase toda parte e indefinido nas fronteiras. Os indicadores $\ind[\cdot]$ das regras introduzem descontinuidades adicionais nos limiares. Por isso, métodos baseados em gradiente não se aplicam diretamente, o que motiva uma busca que dependa apenas da avaliação de $f$.
+\end{observacao}
+
+%==============================================================================
+\clearpage
+\section{Operadores genéticos e a sua dinâmica}
+\label{sec:operadores}
+%==============================================================================
+
+\subsection{Inicialização}
+
+Cada indivíduo inicial tem $|J|$ sorteado uniformemente em $\{1, 2\}$, com as métricas incluídas sorteadas sem reposição, todos os pesos sorteados em $\mathcal{U}(0,1)$ e nenhuma regra. Logo, $\mathbb{E}[|J|_0] = 1{,}5$, $L_0 = 0$ e $|T| \in \{5, 8\}$.
+
+\subsection{Seleção por torneio}
+
+Cada genitor é o melhor de $k$ indivíduos sorteados sem reposição \cite{goldberg1991,miller1995}.
+
+\begin{proposicao}[Probabilidade de seleção]
+\label{prop:torneio}
+Ordene a população por \emph{fitness} decrescente, sem empates, e seja $i \in \{1, \dots, N\}$ a posição de um indivíduo. A probabilidade de ele vencer um torneio é
+\begin{equation}
+  q_i = \binom{N - i}{k - 1} \Big/ \binom{N}{k}.
+  \label{eq:torneio}
+\end{equation}
+Em particular, $q_1 = k/N$, e os $k - 1$ piores indivíduos nunca vencem.
+\end{proposicao}
+
+\begin{proof}
+O indivíduo $i$ vence se, e somente se, ele está no torneio e os outros $k - 1$ participantes estão entre os $N - i$ indivíduos piores que ele. Há $\binom{N-i}{k-1}$ torneios assim, entre $\binom{N}{k}$ possíveis. Para $i = 1$, $\binom{N-1}{k-1} / \binom{N}{k} = k/N$.
+\end{proof}
+
+Cada geração realiza $2(N - E)$ torneios. O número esperado de vezes que o melhor indivíduo é escolhido como genitor é $2(N - E)\,k/N$, ou $152 \times 3/80 = 5{,}7$ no protótipo. Pela Eq.~\eqref{eq:torneio}, a razão $q_1 / q_{N/2} = \binom{N-1}{k-1} / \binom{N/2}{k-1}$, uma medida simples da pressão seletiva, é aproximadamente $2^{k-1}$ para $N$ grande: o melhor indivíduo tem cerca de 4 vezes mais chance de vencer um torneio que o indivíduo mediano, com $k = 3$. Uma análise detalhada da pressão seletiva do torneio e de outros esquemas de seleção está em \cite{blickle1996}.
+
+\subsection{Elitismo}
+
+\begin{proposicao}[Monotonia da melhor \emph{fitness}]
+\label{prop:elitismo}
+Seja $f^*_g = \max_{\mathbf{z} \in \mathcal{P}_g} f(\mathbf{z})$. Com $E \ge 1$, $f^*_{g+1} \ge f^*_g$ para todo $g$.
+\end{proposicao}
+
+\begin{proof}
+A \emph{fitness} é determinística e os $E$ melhores indivíduos de $\mathcal{P}_g$ são copiados sem alteração para $\mathcal{P}_{g+1}$. Logo, o melhor indivíduo de $\mathcal{P}_g$ pertence a $\mathcal{P}_{g+1}$.
+\end{proof}
+
+\begin{observacao}[Convergência]
+Para algoritmos genéticos elitistas sobre espaços finitos, em que a mutação pode levar qualquer indivíduo a qualquer outro com probabilidade positiva, a melhor \emph{fitness} converge para o ótimo global com probabilidade 1 \cite{rudolph1994}. A parte estrutural do nosso espaço (bits, gatilhos, sentidos e alvos) é finita e satisfaz essa condição: qualquer estrutura é alcançável por uma sequência finita de inversões de bits, criações e remoções de regras. Os pesos e limiares, porém, são contínuos, de modo que o resultado vale para uma versão discretizada do problema e não informa nada sobre a velocidade de convergência.
+\end{observacao}
+
+\subsection{Cruzamento}
+
+O filho recebe os bits e os pesos por cruzamento uniforme \cite{syswerda1989}: para cada $j$, o par $(b_j, w_j)$ vem de um dos genitores, sorteado com probabilidade $1/2$. As regras são herdadas uma a uma: cada regra de cada genitor é mantida, independentemente, com probabilidade $1/2$, e a lista resultante é truncada nas $R$ primeiras.
+
+\begin{proposicao}[Regras herdadas]
+\label{prop:heranca}
+Se os genitores têm $L_a$ e $L_b$ regras, o número de regras do filho antes da mutação é $L' = \min(X, R)$, com $X \sim \mathrm{Binomial}(L_a + L_b, 1/2)$. Logo, $\mathbb{E}[L'] \le (L_a + L_b)/2$, com igualdade quando $L_a + L_b \le R$.
+\end{proposicao}
+
+\begin{observacao}
+Como as regras do primeiro genitor vêm antes na lista, o truncamento favorece as suas regras quando $X > R$. Essa assimetria é irrelevante na média, porque a ordem dos genitores é aleatória.
+\end{observacao}
+
+\subsection{Mutação}
+
+A mutação aplica, nesta ordem, as operações a seguir.
+\begin{enumerate}[nosep]
+  \item \textbf{Bits.} Cada $b_j$ é invertido com probabilidade $p_b$.
+  \item \textbf{Pesos.} Cada $w_j$ é substituído, com probabilidade $p_w$, por $\min(1, \max(0, w_j + \xi))$, com $\xi \sim \mathcal{N}(0, \sigma_w^2)$, como nas estratégias evolutivas \cite{backschwefel1993}.
+  \item \textbf{Regras existentes.} Em cada regra, o limiar é perturbado com probabilidade $p_\theta$ (desvio $\sigma_\theta$), o peso com probabilidade $p_v$ (desvio $\sigma_w$), ambos limitados a $[0,1]$; o alvo e o gatilho são sorteados de novo com probabilidade $p_s$ cada, e o sentido é invertido com probabilidade $p_s$.
+  \item \textbf{Poda.} As métricas com $w_j < \epsilon$ têm o bit desligado, e as regras com $v_\ell < \epsilon$ são removidas.
+  \item \textbf{Remoção.} Se $L > 0$, uma regra sorteada é removida com probabilidade $p_-$.
+  \item \textbf{Criação.} Se $L < R$, uma regra nova é criada com probabilidade $p_+$, com $g \sim \mathcal{U}(\mathcal{G})$, $\diamond \sim \mathcal{U}\{<,>\}$, $\theta \sim \mathcal{U}(0{,}2;\,0{,}8)$, $a \sim \mathcal{U}\{1, \dots, d\}$ e $v \sim \mathcal{U}(0,1)$.
+\end{enumerate}
+
+\begin{proposicao}[Dinâmica dos bits sob seleção neutra]
+\label{prop:bits}
+Sob seleção neutra e ignorando a poda, o número esperado de métricas incluídas satisfaz
+\begin{equation}
+  \mathbb{E}\big[|J|_g\big] = \frac{d}{2} + \Big(\mathbb{E}\big[|J|_0\big] - \frac{d}{2}\Big)(1 - 2p_b)^{g}.
+  \label{eq:dinamicaJ}
+\end{equation}
+\end{proposicao}
+
+\begin{proof}
+Seja $\beta_g = \Pr[b_j = 1]$ em um indivíduo da geração $g$. Sob seleção neutra, os genitores são sorteados ao acaso, e o cruzamento uniforme copia o bit de um deles; logo, antes da mutação, o bit vale 1 com probabilidade $\beta_g$. A mutação dá $\beta_{g+1} = \beta_g (1 - p_b) + (1 - \beta_g)\, p_b = p_b + (1 - 2p_b)\,\beta_g$, uma recorrência linear com ponto fixo $1/2$. Resolvendo, $\beta_g = 1/2 + (\beta_0 - 1/2)(1 - 2p_b)^g$. Somando sobre as $d$ métricas, obtém-se a Eq.~\eqref{eq:dinamicaJ}.
+\end{proof}
+
+Com $p_b = 0{,}12$, o fator de contração é $0{,}76$ por geração: a distância ao equilíbrio cai pela metade a cada $\ln 2 / |\ln 0{,}76| \approx 2{,}5$ gerações. A elite não altera o resultado na média, porque, sob seleção neutra, ela é uma amostra ao acaso da população.
+
+\begin{proposicao}[Probabilidade de poda]
+\label{prop:poda}
+Uma métrica com peso $w > \epsilon$ é podada em uma mutação com probabilidade $p_w\, \Phi\big((\epsilon - w)/\sigma_w\big)$, em que $\Phi$ é a função de distribuição da normal padrão.
+\end{proposicao}
+
+\begin{proof}
+O peso só cai abaixo de $\epsilon$ se for perturbado (probabilidade $p_w$) e se $w + \xi < \epsilon$, o que ocorre com probabilidade $\Pr[\xi < \epsilon - w] = \Phi((\epsilon - w)/\sigma_w)$.
+\end{proof}
+
+Para $w = 0{,}5$, a probabilidade é $0{,}30 \times \Phi(-3) \approx 4 \times 10^{-4}$; para $w = 0{,}15$, é $0{,}30 \times \Phi(-0{,}67) \approx 0{,}075$. A poda atua, portanto, quase só sobre pesos que já são pequenos. O mesmo cálculo vale para o peso das regras.
+
+\begin{proposicao}[Variação esperada do número de regras]
+\label{prop:regras}
+Ignorando a poda, a mutação altera o número de regras $L'$ herdado do cruzamento em
+\begin{equation}
+  \mathbb{E}[\Delta L \mid L'] = p_+ \Pr[L'' < R] - p_-\, \ind[L' > 0],
+\end{equation}
+em que $L''$ é o número de regras após a remoção. Para $0 < L' < R$, isso vale $p_+ - p_- = 0{,}15$; para $L' = 0$, vale $p_+ = 0{,}25$; para $L' = R$, vale $p_+ p_- - p_- = -0{,}075$.
+\end{proposicao}
+
+\begin{proof}
+A remoção ocorre com probabilidade $p_-$ se $L' > 0$. A criação ocorre com probabilidade $p_+$ se, após a remoção, $L'' < R$. Para $L' = R$, isso só acontece se houve remoção, com probabilidade $p_-$; daí $\mathbb{E}[\Delta L] = p_+ p_- - p_-$.
+\end{proof}
+
+A deriva é positiva abaixo de $R$ e negativa em $R$, de modo que, sob seleção neutra, o número de regras tende a um equilíbrio intermediário. O truncamento do cruzamento (Proposição~\ref{prop:heranca}) e a poda deslocam esse equilíbrio para baixo; nas execuções do protótipo com seleção neutra, ele ficou em torno de $1{,}7$ regras por indivíduo.
+
+%==============================================================================
+\clearpage
+\section{Análise de custo computacional}
+\label{sec:custo}
+%==============================================================================
+
+Mede-se o custo em operações elementares (somas, produtos, comparações e acessos à memória), a menos de constantes.
+
+\subsection{Custo de avaliação de um indivíduo}
+
+\begin{lema}[Custo da resposta]
+\label{lema:resposta}
+O Algoritmo~\ref{alg:percurso} executa $O(M\,(|J| + L + 1))$ operações. Logo, avaliar a resposta custa $O(M\,(d + R))$ no pior caso.
+\end{lema}
+
+\begin{proof}
+A primeira passada faz $|J|$ produtos e somas por conjunto: $O(M\,|J|)$. A normalização exige o mínimo e o máximo de $\mathbf{p}$ e uma operação por conjunto: $O(M)$. A segunda passada faz, por conjunto e por regra, um acesso, uma comparação e, no máximo, um produto e uma soma: $O(M\,L)$. Como $|J| \le d$ e $L \le R$, o total é $O(M\,(d+R))$.
+\end{proof}
+
+\begin{lema}[Custo da \emph{fitness}]
+\label{lema:fitness}
+Dada a resposta, a \emph{fitness} custa $O(M \log M)$.
+\end{lema}
+
+\begin{proof}
+Cada correlação de Spearman exige os postos de dois vetores de tamanho $M$, obtidos por ordenação em $O(M \log M)$ \cite{cormen2009}, e uma correlação de Pearson em $O(M)$. Os postos de $\mathbf{y}$ e $\mathbf{t}$ não mudam e poderiam ser calculados uma única vez, mas os de $\mathbf{r}$ precisam ser recalculados para cada indivíduo. As penalidades custam $O(1)$, dado $|J|$ e $L$.
+\end{proof}
+
+\begin{observacao}[Limite inferior]
+Qualquer algoritmo de ordenação por comparações exige $\Omega(M \log M)$ comparações no pior caso \cite{cormen2009}. Como a \emph{fitness} depende dos postos de $\mathbf{r}$, o termo $M \log M$ não pode ser eliminado por uma implementação melhor da Eq.~\eqref{eq:spearman}, salvo com estrutura adicional nos dados.
+\end{observacao}
+
+\subsection{Custo de uma geração e da execução}
+
+\begin{proposicao}[Custo por geração]
+\label{prop:geracao}
+Uma geração custa
+\begin{equation}
+  T_{\text{ger}} = O\big(N\, M\, (d + R + \log M) + N \log N + N k\big) = O\big(N\, M\, (d + R + \log M)\big),
+  \label{eq:tger}
+\end{equation}
+em que a segunda igualdade vale quando $M \log M \ge \log N$ e $M \ge k$.
+\end{proposicao}
+
+\begin{proof}
+São $N$ avaliações, cada uma em $O(M\,(d + R + \log M))$, pelos Lemas~\ref{lema:resposta} e~\ref{lema:fitness}. A escolha da elite exige ordenar as $N$ \emph{fitness}, em $O(N \log N)$. Cada um dos $N - E$ filhos exige dois torneios, em $O(k)$ cada, um cruzamento e uma mutação. O cruzamento examina $d$ posições e até $2R$ regras; a mutação examina $d$ bits, $d$ pesos e até $R$ regras. Logo, os operadores custam $O(N\,(k + d + R))$, dominado pelo termo de avaliação.
+\end{proof}
+
+\begin{corolario}[Custo total]
+\label{cor:total}
+Uma execução com $G$ gerações faz $N(G + 1)$ avaliações de \emph{fitness} e custa
+\begin{equation}
+  T_{\text{total}} = O\big(G\, N\, M\, (d + R + \log M)\big).
+  \label{eq:ttotal}
+\end{equation}
+\end{corolario}
+
+\begin{observacao}[Pré-processamento]
+O cálculo de $X$ é feito uma única vez e não entra na Eq.~\eqref{eq:ttotal}. O seu custo depende das métricas escolhidas: o Vendi Score exige os autovalores de uma matriz de similaridade $n \times n$ entre os $n$ textos de um conjunto, em $O(n^3)$ \cite{friedman2023}, enquanto as razões de compressão são aproximadamente lineares no tamanho do texto \cite{shaib2025}.
+\end{observacao}
+
+\begin{observacao}[Reavaliação da elite]
+Guardar a \emph{fitness} dos $E$ indivíduos da elite reduz o número de avaliações de $N(G+1)$ para $N + (N - E)\,G$, uma economia de $E\,G$ avaliações, ou de uma fração $E/N$ do total.
+\end{observacao}
+
+\begin{proposicao}[Memória]
+A execução usa $O(M\,d + N\,(d + R))$ posições de memória: a matriz $X$, os vetores $\mathbf{y}$ e $\mathbf{t}$, e duas populações de $N$ cromossomos de tamanho $O(d + R)$. A avaliação de um indivíduo usa $O(M)$ posições adicionais.
+\end{proposicao}
+
+\subsection{Pior caso e papel do compartilhamento}
+
+\begin{proposicao}[Indivíduo de pior caso]
+O custo do Lema~\ref{lema:resposta} é máximo quando $|J| = d$, $L = R$, há pelo menos um gatilho $P$ e todas as regras são ativadas em todos os conjuntos. Nesse caso, o número de nós visitados por conjunto é $2 + 3d + 7R$ (Corolário~\ref{cor:caminho}), contra $5$ do indivíduo mínimo, uma razão de $44/5 \approx 8{,}8$ no protótipo.
+\end{proposicao}
+
+\begin{proposicao}[Compartilhamento do parcial]
+\label{prop:compartilhamento}
+Se a subárvore do parcial fosse copiada sob cada regra com gatilho $P$, como em uma árvore de forma livre, a resposta custaria $\Theta(M\,|J|\,L_P)$ no pior caso, em que $L_P$ é o número dessas regras. Com o compartilhamento, custa $O(M\,(|J| + L))$.
+\end{proposicao}
+
+\begin{proof}
+Sem compartilhamento, cada uma das $L_P$ regras recalcula a soma de $|J|$ termos em cada conjunto. Com compartilhamento, a soma é calculada uma vez por conjunto e normalizada uma vez por indivíduo (Lema~\ref{lema:resposta}).
+\end{proof}
+
+%==============================================================================
+\clearpage
+\section{Tamanho da árvore e do espaço de busca}
+\label{sec:tamanho}
+%==============================================================================
+
+\begin{proposicao}[Tamanho da árvore]
+\label{prop:tamanho}
+\begin{equation}
+  |T(\mathbf{z})| = 2 + 3\,|J| + 8\,L, \qquad 5 \le |T(\mathbf{z})| \le 2 + 3d + 8R.
+  \label{eq:tamanho}
+\end{equation}
+Com $d = 7$ e $R = 3$, o maior tamanho possível é de 47 nós, e a população tem no máximo $47N = 3\,760$ nós.
+\end{proposicao}
+
+\begin{proof}
+Pela definição da árvore, há dois nós fixos ($+_r$ e $+_p$), três por métrica incluída ($\times_j$, $w_j$, $x_j$) e oito por regra ($\textsc{se}_\ell$; $\diamond_\ell$, $g_\ell$, $\theta_\ell$; $\times_\ell$, $v_\ell$, $x_{a_\ell}$; e a folha $0$). Os limites seguem de $1 \le |J| \le d$ e $0 \le L \le R$.
+\end{proof}
+
+\begin{proposicao}[Número de estruturas]
+\label{prop:estruturas}
+Seja a estrutura de um indivíduo o par formado por $J$ e pelo multiconjunto das estruturas discretas $(g_\ell, \diamond_\ell, a_\ell)$ das suas regras. Com $s = 2d(d+1)$ estruturas de regra, o número de estruturas distintas é
+\begin{equation}
+  S = (2^d - 1) \sum_{L=0}^{R} \binom{s + L - 1}{L}.
+  \label{eq:estruturas}
+\end{equation}
+Com $d = 7$ e $R = 3$, $s = 112$ e $S = 127 \times 249\,265 \approx 3{,}2 \times 10^7$.
+\end{proposicao}
+
+\begin{proof}
+Há $2^d - 1$ conjuntos $J$ não vazios. A resposta da Eq.~\eqref{eq:resposta} é uma soma e, portanto, não depende da ordem das regras; um indivíduo com $L$ regras corresponde a um multiconjunto de tamanho $L$ sobre $s$ elementos, e há $\binom{s+L-1}{L}$ deles. Os valores são $1$, $112$, $6\,328$ e $242\,824$ para $L = 0, 1, 2, 3$.
+\end{proof}
+
+Sem regras, há apenas $2^d - 1 = 127$ estruturas, e a escolha das métricas poderia ser feita por enumeração exaustiva, com $127$ problemas de ajuste dos pesos. São as regras que tornam a enumeração inviável e justificam a busca evolutiva.
+
+\begin{proposicao}[Velocidade máxima de crescimento]
+\label{prop:crescimento}
+Seja $L^{\max}_g$ o maior número de regras possível na geração $g$. Então $L^{\max}_0 = 0$ e $L^{\max}_{g} \le \min(R,\; 2 L^{\max}_{g-1} + 1)$, de modo que $L^{\max}_g \le \min(R, 2^g - 1)$. A árvore de tamanho máximo pode surgir a partir da geração $\lceil \log_2(R + 1) \rceil$, isto é, da segunda geração no protótipo.
+\end{proposicao}
+
+\begin{proof}
+O cruzamento produz no máximo $L_a + L_b \le 2L^{\max}_{g-1}$ regras, e a mutação cria no máximo uma. A recorrência $u_g = 2u_{g-1} + 1$, com $u_0 = 0$, tem solução $u_g = 2^g - 1$. Os bits não limitam o crescimento, pois todos podem ser invertidos em uma única mutação.
+\end{proof}
+
+\begin{observacao}[Tamanho esperado]
+Pelas Proposições~\ref{prop:bits} e~\ref{prop:regras}, o tamanho médio sob seleção neutra tende a $2 + 3\,\bar J + 8\,\bar L$, em que $\bar J$ e $\bar L$ são os equilíbrios dos números de métricas e de regras. Com os valores observados no protótipo ($\bar J \approx 2{,}9$ e $\bar L \approx 1{,}7$), isso dá cerca de 24 nós, compatível com o tamanho médio observado de cerca de 25 nós. Com seleção, as penalidades $\lambda_b$ e $\lambda_r$ reduzem $\bar J$, mas as regras que aumentam a validade se mantêm.
+\end{observacao}
+
+%==============================================================================
+\clearpage
+\section{Relação com a teoria de tempo de execução}
+\label{sec:runtime}
+%==============================================================================
+
+A análise das Seções~\ref{sec:custo} e~\ref{sec:tamanho} determina o custo de $G$ gerações, mas não quantas gerações são necessárias para encontrar uma boa solução. Essa pergunta é o objeto da teoria de tempo de execução de algoritmos evolutivos, que mede o tempo pelo número de avaliações de \emph{fitness} até encontrar uma solução ótima \cite{doerr2020}.
+
+\subsection{Resultados de referência}
+
+O resultado clássico é o do (1+1) EA, um algoritmo com um único indivíduo e mutação bit a bit com probabilidade $1/n$, que encontra o ótimo da função OneMax, a soma dos bits, em tempo esperado $\Theta(n \log n)$ \cite{droste2002}. A demonstração usa o método das camadas de \emph{fitness} (\emph{fitness levels}): o espaço é dividido em camadas ordenadas pela \emph{fitness}, e o tempo esperado é limitado pela soma dos inversos das probabilidades de deixar cada camada. A análise de deriva (\emph{drift analysis}) generaliza esse raciocínio: se a distância esperada ao ótimo diminui pelo menos $\delta$ a cada passo, o tempo esperado é limitado pela distância inicial dividida por $\delta$ \cite{lengler2020}.
+
+Para algoritmos com população e cruzamento, como o deste trabalho, o teorema de níveis (\emph{level-based theorem}) fornece limites superiores a partir de condições sobre a probabilidade de gerar indivíduos em níveis melhores \cite{corus2018}. Há também resultados que mostram que o cruzamento, combinado com a diversidade da população, pode acelerar a saída de ótimos locais \cite{dang2018}.
+
+\subsection{Aplicação ao problema}
+
+\begin{observacao}[Parte de inclusão]
+Se a validade fosse aditiva e separável nas métricas, isto é, se cada métrica útil acrescentasse uma parcela fixa à \emph{fitness}, independentemente das demais, a escolha de $J$ seria semelhante à OneMax com $d$ bits, e o argumento das camadas daria um tempo esperado da ordem de $d \log d$ mutações para um algoritmo de um indivíduo. Essa hipótese, porém, não vale: a correlação de Spearman de uma soma não é a soma das correlações, e o efeito de incluir uma métrica depende das já incluídas e dos pesos.
+\end{observacao}
+
+\begin{observacao}[Limitações]
+Três características do problema impedem a aplicação direta dos resultados conhecidos: (i) a parte contínua do espaço (pesos e limiares), enquanto a teoria cobre sobretudo espaços binários; (ii) a \emph{fitness} constante por partes e dependente dos dados, sem uma estrutura conhecida a priori; e (iii) a interação entre a soma de base e as regras. Uma análise teórica do número de gerações exigiria modelar a superfície de \emph{fitness} para uma classe de dados. Na ausência dessa análise, o número de gerações é determinado empiricamente, pela estabilização da melhor \emph{fitness}, que é monótona pela Proposição~\ref{prop:elitismo}.
+\end{observacao}
+
+%==============================================================================
+\clearpage
+\begin{thebibliography}{99}
+\small
+\setlength{\itemsep}{2pt}
+
+\bibitem{backschwefel1993} BÄCK, T.; SCHWEFEL, H.-P. An overview of evolutionary algorithms for parameter optimization. \emph{Evolutionary Computation}, v. 1, n. 1, p. 1--23, 1993.
+
+\bibitem{blickle1996} BLICKLE, T.; THIELE, L. A comparison of selection schemes used in evolutionary algorithms. \emph{Evolutionary Computation}, v. 4, n. 4, p. 361--394, 1996.
+
+\bibitem{cormen2009} CORMEN, T. H.; LEISERSON, C. E.; RIVEST, R. L.; STEIN, C. \emph{Introduction to algorithms}. 3. ed. Cambridge: MIT Press, 2009.
+
+\bibitem{corus2018} CORUS, D.; DANG, D.-C.; EREMEEV, A. V.; LEHRE, P. K. Level-based analysis of genetic algorithms and other search processes. \emph{IEEE Transactions on Evolutionary Computation}, v. 22, n. 5, p. 707--719, 2018.
+
+\bibitem{dang2018} DANG, D.-C.; FRIEDRICH, T.; KÖTZING, T.; KREJCA, M. S.; LEHRE, P. K.; OLIVETO, P. S.; SUDHOLT, D.; SUTTON, A. M. Escaping local optima using crossover with emergent diversity. \emph{IEEE Transactions on Evolutionary Computation}, v. 22, n. 3, p. 484--497, 2018.
+
+\bibitem{doerr2020} DOERR, B.; NEUMANN, F. (ed.). \emph{Theory of evolutionary computation: recent developments in discrete optimization}. Cham: Springer, 2020.
+
+\bibitem{droste2002} DROSTE, S.; JANSEN, T.; WEGENER, I. On the analysis of the (1+1) evolutionary algorithm. \emph{Theoretical Computer Science}, v. 276, n. 1--2, p. 51--81, 2002.
+
+\bibitem{friedman2023} FRIEDMAN, D.; DIENG, A. B. The Vendi Score: a diversity evaluation metric for machine learning. \emph{Transactions on Machine Learning Research}, 2023.
+
+\bibitem{goldberg1991} GOLDBERG, D. E.; DEB, K. A comparative analysis of selection schemes used in genetic algorithms. In: RAWLINS, G. J. E. (ed.). \emph{Foundations of Genetic Algorithms}. San Mateo: Morgan Kaufmann, 1991. p. 69--93.
+
+\bibitem{koza1992} KOZA, J. R. \emph{Genetic programming: on the programming of computers by means of natural selection}. Cambridge: MIT Press, 1992.
+
+\bibitem{lengler2020} LENGLER, J. Drift analysis. In: DOERR, B.; NEUMANN, F. (ed.). \emph{Theory of evolutionary computation: recent developments in discrete optimization}. Cham: Springer, 2020. p. 89--131.
+
+\bibitem{miller1995} MILLER, B. L.; GOLDBERG, D. E. Genetic algorithms, tournament selection, and the effects of noise. \emph{Complex Systems}, v. 9, n. 3, p. 193--212, 1995.
+
+\bibitem{poli2008} POLI, R.; LANGDON, W. B.; McPHEE, N. F. \emph{A field guide to genetic programming}. [S.l.]: Lulu, 2008. Disponível em: \url{http://www.gp-field-guide.org.uk}.
+
+\bibitem{rudolph1994} RUDOLPH, G. Convergence analysis of canonical genetic algorithms. \emph{IEEE Transactions on Neural Networks}, v. 5, n. 1, p. 96--101, 1994.
+
+\bibitem{shaib2025} SHAIB, C.; GOVINDARAJAN, V. S.; BARROW, J.; SUN, J.; SIU, A. F.; WALLACE, B. C.; NENKOVA, A. Standardizing the measurement of text diversity: a tool and comparative analysis. In: \emph{Proceedings of IJCNLP-AACL 2025: System Demonstrations}. Association for Computational Linguistics, 2025. DOI: 10.18653/v1/2025.ijcnlp-demo.5.
+
+\bibitem{spearman1904} SPEARMAN, C. The proof and measurement of association between two things. \emph{The American Journal of Psychology}, v. 15, n. 1, p. 72--101, 1904.
+
+\bibitem{syswerda1989} SYSWERDA, G. Uniform crossover in genetic algorithms. In: SCHAFFER, J. D. (ed.). \emph{Proceedings of the Third International Conference on Genetic Algorithms}. San Mateo: Morgan Kaufmann, 1989. p. 2--9.
+
+\bibitem{zhang1995} ZHANG, B.-T.; MÜHLENBEIN, H. Balancing accuracy and parsimony in genetic programming. \emph{Evolutionary Computation}, v. 3, n. 1, p. 17--38, 1995.
+
+\end{thebibliography}
+
+\end{document}
